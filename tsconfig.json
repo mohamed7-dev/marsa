@@ -4,12 +4,8 @@
 		"target": "ES2022",
 		"module": "NodeNext",
 		"moduleResolution": "NodeNext",
-		"lib": [
-			"ES2022"
-		],
-		"types": [
-			"@types/node"
-		],
+		"lib": ["ES2022"],
+		"types": ["@types/node"],
 		"strict": true,
 		"skipLibCheck": true,
 		"noUncheckedIndexedAccess": true,

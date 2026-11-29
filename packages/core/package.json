@@ -1,0 +1,35 @@
+{
+	"name": "@marsa/core",
+	"version": "0.0.0",
+	"type": "module",
+	"description": "Framework-independent Marsa runtime and kernel.",
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "rimraf ./dist && tsc --project tsconfig.build.json",
+		"dev": "tsc --project tsconfig.build.json --watch",
+		"test": "vitest run --config ./vitest.config.mts",
+		"typecheck": "tsc --project tsconfig.test.json",
+		"lint": "biome lint",
+		"lint:fix": "biome lint --write",
+		"format": "biome format",
+		"format:fix": "biome format --write"
+	},
+	"dependencies": {
+		"rxjs": "^7.8.2",
+		"zod": "^4.6.7"
+	}
+}
