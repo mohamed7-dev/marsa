@@ -2,6 +2,7 @@ import { DefaultClockProviderStrategy } from './clock-provider/default-clock-pro
 import { DefaultIdGeneratorStrategy } from './id-generator/default-id-generator.strategy.js';
 import { DummyLoggerStrategy } from './logger/dummy-logger.strategy.js';
 import type { MarsaConfig, ResolvedMarsaConfig } from './marsa-config.js';
+import { MemoryPersistenceStrategy } from './persistence/memory-persistence.strategy.js';
 import { validateMarsaConfig } from './validate-config.js';
 
 /**
@@ -20,6 +21,11 @@ export function resolveMarsaConfig(config: MarsaConfig = {}): ResolvedMarsaConfi
 		identifierOptions: {
 			idGeneratorStrategy:
 				config.identifierOptions?.idGeneratorStrategy ?? new DefaultIdGeneratorStrategy(),
+		},
+		persistenceOptions: {
+			persistenceStrategy:
+				config.persistenceOptions?.persistenceStrategy ?? new MemoryPersistenceStrategy(),
+			collections: { ...config.persistenceOptions?.collections },
 		},
 	};
 }

@@ -1,3 +1,4 @@
+import { toError } from '../common/utils/to-errors.js';
 import { EventBus } from '../communication/event-bus/event-bus.js';
 import { RuntimeStartedEvent } from '../communication/event-bus/events/runtime-started.event.js';
 import { RuntimeStatusChangedEvent } from '../communication/event-bus/events/runtime-status-changed.event.js';
@@ -5,6 +6,9 @@ import { RuntimeStoppedEvent } from '../communication/event-bus/events/runtime-s
 import type { ResolvedMarsaConfig } from '../config/marsa-config.js';
 import type { MarsaRuntimeStatus } from '../contract/marsa-coordinator.js';
 import { MarsaError } from '../error/marsa-error.js';
+import { StateManager } from '../state-manager/state-manager.js';
+
+const LOG_CONTEXT = 'MarsaCoordinator';
 
 /**
  * @description
@@ -16,10 +20,19 @@ export class MarsaCoordinator {
 	private stopPromise?: Promise<void>;
 
 	private readonly eventBus: EventBus;
+	private readonly stateManager: StateManager;
 
 	constructor(private readonly resolvedMarsaConfig: ResolvedMarsaConfig) {
 		this.eventBus = new EventBus({
 			logger: this.resolvedMarsaConfig.systemOptions.loggerStrategy,
+		});
+		// Central state: every subsystem keeps its records in collections created here.
+		this.stateManager = new StateManager({
+			enablePersistence: true, // should be driven from 'scope', if session-scoped set to true,
+			persistenceStrategy: resolvedMarsaConfig.persistenceOptions.persistenceStrategy,
+			overrides: resolvedMarsaConfig.persistenceOptions.collections,
+			logger: this.resolvedMarsaConfig.systemOptions.loggerStrategy,
+			eventBus: this.eventBus,
 		});
 	}
 
@@ -32,8 +45,7 @@ export class MarsaCoordinator {
 		this.assertStatus('idle', 'Marsa runtime can only be started once');
 		await this.setStatus('starting');
 		try {
-			// Do Setup
-			console.log('dummy');
+			await this.stateManager.hydrate(); // restore persisted collections (no-op unless enabled)
 		} catch (error) {
 			await this.setStatus('failed');
 			throw error;
@@ -46,7 +58,7 @@ export class MarsaCoordinator {
 
 	/**
 	 * @description
-	 * Graceful, idempotent shutdown: processes → windows → services.
+	 * Graceful, idempotent shutdown: processes → windows.
 	 */
 	public stop(): Promise<void> {
 		// biome-ignore lint/suspicious/noAssignInExpressions: elegant
@@ -59,7 +71,16 @@ export class MarsaCoordinator {
 		}
 
 		await this.setStatus('stopping');
-		// Do Teardown
+		// Final flush so nothing queued is lost; a persistence failure must not block shutdown.
+		await this.stateManager.close().catch((error) =>
+			this.resolvedMarsaConfig.systemOptions.loggerStrategy.error(
+				'Persistence flush failed during shutdown',
+				LOG_CONTEXT,
+				{
+					error: toError(error).message,
+				},
+			),
+		);
 
 		await this.setStatus('stopped');
 

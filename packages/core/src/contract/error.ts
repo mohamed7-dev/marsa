@@ -3,7 +3,10 @@ export type MarsaErrorCode =
 	| 'DUPLICATE_SYNC_EVENT_HANDLER'
 	| 'SERVICE_FAILED'
 	| 'EVENT_HANDLER_CIRCULAR_DEPENDENCY'
-	| 'INVALID_STATE';
+	| 'INVALID_STATE'
+	| 'INVALID_ARGUMENT'
+	| 'DUPLICATE_COLLECTION_REGISTRATION'
+	| 'PERSISTENCE_FAILED';
 
 export interface MarsaErrorOptions {
 	details?: Readonly<Record<string, unknown>>;
