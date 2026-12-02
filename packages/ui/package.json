@@ -1,0 +1,20 @@
+{
+	"name": "@marsa/ui",
+	"description": "Framework-independent Marsa Web Components built with Lit and native browser technologies, with a GNOME libadwaita stylesheet ported to the web.",
+	"version": "0.0.0",
+	"type": "module",
+	"private": false,
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "vite build"
+	},
+	"dependencies": {
+		"lit": "^3.3.3"
+	},
+	"devDependencies": {
+		"sass": "^1.108.2",
+		"vite": "^8.4.0"
+	}
+}
