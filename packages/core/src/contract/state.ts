@@ -2,6 +2,18 @@
 
 import type { EvictionPolicyName } from './eviction-policy-strategy.js';
 
+/**
+ * Who owns the lifetime of a collection's data:
+ *  - "system":  outlives sessions (installed applications, settings, the audit log)
+ *  - "session": exists only while a session is active and is wiped when it ends (the default)
+ */
+export type StateLifetimeOwner = 'system' | 'session';
+
+export interface StateCollectionOptions {
+	/** Override of a collection's scope. Rejected for collections whose scope is fixed by the runtime. */
+	lifetimeOwner?: StateLifetimeOwner;
+}
+
 export interface CollectionLimits {
 	/** Maximum number of entries. Omitted = unbounded. */
 	maxEntries?: number;
@@ -9,7 +21,9 @@ export interface CollectionLimits {
 	evictionPolicy?: EvictionPolicyName;
 }
 
-export interface CollectionOptions<T = unknown> extends CollectionLimits {
+export interface CollectionOptions<T = unknown> extends CollectionLimits, StateCollectionOptions {
+	/** The runtime owns this collection's scope; configuration cannot override it. */
+	fixedScope?: boolean;
 	/**
 	 * Mirror this collection to the persistence strategy and restore it on start.
 	 * Only effective when the runtime is created with `enablePersistence: true`. Default: false.

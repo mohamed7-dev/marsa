@@ -1,7 +1,12 @@
 import { toError } from '../common/utils/to-errors.js';
 import type { EvictionPolicy } from '../contract/eviction-policy-strategy.js';
 import type { PersistenceStrategy, StoredEntry, WriteOp } from '../contract/persistence-strategy.js';
-import type { CollectionInfo, CollectionOptions, StateCollection } from '../contract/state.js';
+import type {
+	CollectionInfo,
+	CollectionOptions,
+	StateCollection,
+	StateLifetimeOwner,
+} from '../contract/state.js';
 import { MarsaError } from '../error/marsa-error.js';
 import { resolveEvictionPolicy } from './eviction-policy.js';
 import type { PersistenceAdapter } from './persistence-adapter.js';
@@ -12,10 +17,14 @@ export class PersistedCollection<T> implements StateCollection<T> {
 	private readonly index = new Map<string, StoredEntry<T>>(); // oldest → newest
 	private readonly pending = new Map<string, WriteOp>(); // latest op per key
 	private hydrated: boolean;
-	private readonly persisted: boolean;
+	private readonly shouldPersist: boolean;
 	private nextSeq = 1;
-	private readonly policy: EvictionPolicy;
+	private readonly evictionPolicy: EvictionPolicy;
 	private readonly maxEntries?: number;
+	readonly lifetimeOwner: StateLifetimeOwner;
+	private boundTo: string | null = null;
+	/** Whether it lives and dies with a session (and so needs one to be bound). */
+	readonly sessionScoped: boolean;
 
 	constructor(
 		readonly name: string,
@@ -30,12 +39,28 @@ export class PersistedCollection<T> implements StateCollection<T> {
 			);
 		}
 		this.maxEntries = maxEntries;
-		this.policy = resolveEvictionPolicy(options.evictionPolicy ?? 'oldest');
-		this.persisted = adapter.enabled && options.persist === true;
-
+		this.evictionPolicy = resolveEvictionPolicy(options.evictionPolicy ?? 'oldest');
+		this.lifetimeOwner = options.lifetimeOwner ?? 'session';
+		this.sessionScoped = adapter.scopeAware && this.lifetimeOwner === 'session';
+		// Session-scoped state is only mirrored to storage when the desktop opted in (scope "session-persisted").
+		this.shouldPersist =
+			adapter.persistenceEnabled &&
+			options.persist === true &&
+			(!this.sessionScoped || adapter.persistSessionState);
 		// Persisted collections must be restored before they may be written, so a restart can
 		// never interleave new entries with (or overwrite) what is still in the store.
-		this.hydrated = !this.persisted;
+		this.hydrated = !this.shouldPersist;
+	}
+
+	get isPersisted(): boolean {
+		return this.shouldPersist;
+	}
+
+	/** Where this collection lives in the strategy: its own name, or inside the bound session's namespace. */
+	get storageName(): string {
+		return this.sessionScoped && this.boundTo !== null
+			? `sessions/${encodeURIComponent(this.boundTo)}/${this.name}`
+			: this.name;
 	}
 
 	get size(): number {
@@ -43,7 +68,7 @@ export class PersistedCollection<T> implements StateCollection<T> {
 	}
 
 	get needsHydration(): boolean {
-		return this.persisted && !this.hydrated;
+		return this.shouldPersist && !this.hydrated;
 	}
 
 	public get(key: string): T | undefined {
@@ -101,8 +126,8 @@ export class PersistedCollection<T> implements StateCollection<T> {
 			name: this.name,
 			size: this.size,
 			maxEntries: this.maxEntries,
-			evictionPolicy: this.policy.name,
-			persisted: this.persisted,
+			evictionPolicy: this.evictionPolicy.name,
+			persisted: this.shouldPersist,
 		};
 	}
 
@@ -138,8 +163,32 @@ export class PersistedCollection<T> implements StateCollection<T> {
 		for (const op of ops) if (!this.pending.has(opKey(op))) this.pending.set(opKey(op), op);
 	}
 
+	public bind(sessionId: string): void {
+		this.discard();
+		this.boundTo = sessionId;
+		this.hydrated = !this.shouldPersist;
+	}
+
+	public unbind(): void {
+		this.discard();
+		this.boundTo = null;
+		this.hydrated = !this.shouldPersist;
+	}
+
+	private discard(): void {
+		this.index.clear();
+		this.pending.clear();
+		this.nextSeq = 1;
+	}
+
 	private queue(op: WriteOp): void {
-		if (!this.persisted || this.adapter.closed) return;
+		if (
+			!this.shouldPersist ||
+			this.adapter.closed ||
+			(this.sessionScoped && this.adapter.sessionStateFrozen)
+		) {
+			return;
+		}
 		this.pending.set(opKey(op), op);
 		this.adapter.schedule();
 	}
@@ -161,7 +210,7 @@ export class PersistedCollection<T> implements StateCollection<T> {
 			}
 		}
 
-		const victims = this.policy.selectVictims(candidates(), overflow);
+		const victims = this.evictionPolicy.selectVictims(candidates(), overflow);
 		if (victims.length === 0) return; // nothing evictable: allowed to exceed the limit for now
 		const evicted: { key: string; value: T }[] = [];
 		for (const key of victims) {
@@ -176,6 +225,12 @@ export class PersistedCollection<T> implements StateCollection<T> {
 	}
 
 	private assertWritable(): void {
+		if (this.sessionScoped && this.boundTo === null) {
+			throw new MarsaError(
+				'NO_ACTIVE_SESSION',
+				`"${this.name}" belongs to the session and there is none: sign in first`,
+			);
+		}
 		if (!this.hydrated) {
 			throw new MarsaError(
 				'INVALID_STATE',

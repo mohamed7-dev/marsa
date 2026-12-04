@@ -14,10 +14,14 @@ const LOG_CONTEXT = 'PersistenceAdapter';
  */
 export interface PersistenceAdapterOptions {
 	/** Global switch. When false the strategy is never touched. */
-	enabled: boolean;
+	persistenceEnabled: boolean;
 	strategy: PersistenceStrategy;
 	logger: LoggerStrategy;
 	onEvict?(collection: string, keys: readonly string[]): Promise<void>;
+	/** Session scoping is managed: session-scoped collections only exist while a session is bound. */
+	scopeManagementEnabled?: boolean;
+	/** Persist session-scoped collections too (`scope: "session-persisted"`). Default: they stay in memory. */
+	persistSessionState?: boolean;
 }
 
 export class PersistenceAdapter {
@@ -25,14 +29,29 @@ export class PersistenceAdapter {
 	private flushScheduled = false;
 	private flushChain: Promise<void> = Promise.resolve();
 	private hydrationChain: Promise<void> = Promise.resolve();
+	private boundSession: string | null = null;
 
 	private opened = false;
 	private isClosed = false;
+	private sessionFrozen = false;
 
 	constructor(private readonly options: PersistenceAdapterOptions) {}
 
-	get enabled(): boolean {
-		return this.options.enabled;
+	/** Session-scoped writes are no longer persisted (used while shutting down so that tearing things down does not erase what a reload should restore). */
+	get sessionStateFrozen(): boolean {
+		return this.sessionFrozen;
+	}
+
+	get scopeAware(): boolean {
+		return this.options.scopeManagementEnabled === true;
+	}
+
+	get persistSessionState(): boolean {
+		return this.options.persistSessionState === true;
+	}
+
+	get persistenceEnabled(): boolean {
+		return this.options.persistenceEnabled;
 	}
 
 	get closed(): boolean {
@@ -43,12 +62,21 @@ export class PersistenceAdapter {
 		return this.options.strategy.name;
 	}
 
+	get session(): string | null {
+		return this.boundSession;
+	}
+
+	public freezeSessionState(): void {
+		this.sessionFrozen = true;
+	}
+
 	public createCollection<T>(name: string, options: CollectionOptions<T> = {}): StateCollection<T> {
 		if (this.collections.has(name)) {
 			throw new MarsaError('DUPLICATE_COLLECTION_REGISTRATION', `Collection "${name}" already exists`);
 		}
 		const collection = new PersistedCollection<T>(name, options, this);
 		this.collections.set(name, collection);
+		if (collection.sessionScoped && this.boundSession !== null) collection.bind(this.boundSession); // created mid-session
 		return collection;
 	}
 
@@ -94,10 +122,55 @@ export class PersistenceAdapter {
 		if (failure) throw failure;
 	}
 
+	/** Starts a session: session-scoped collections are emptied, pointed at the session's own storage namespace and loaded. */
+	public async bindSession(sessionId: string): Promise<void> {
+		this.boundSession = sessionId;
+		for (const collection of this.collections.values())
+			if (collection.sessionScoped) collection.bind(sessionId);
+		await this.hydrate();
+	}
+
+	/** Ends the in-memory side of a session: session-scoped collections are emptied and refuse writes. Storage is untouched (see purgeSession). */
+	public unbindSession(): void {
+		this.boundSession = null;
+		for (const collection of this.collections.values()) if (collection.sessionScoped) collection.unbind();
+	}
+
+	/** Erases everything persisted for a session. Waits for in-flight writes first so nothing lands afterwards. */
+	public async purgeSession(sessionId: string): Promise<void> {
+		await this.flushChain.catch(() => {});
+		if (!this.options.persistenceEnabled || this.isClosed) return;
+		await this.ensureOpen();
+		const prefix = `sessions/${encodeURIComponent(sessionId)}/`;
+		try {
+			const { strategy } = this.options;
+			if (strategy.purge) {
+				await strategy.purge(prefix);
+				return;
+			}
+			for (const collection of this.collections.values()) {
+				if (!collection.sessionScoped || !collection.isPersisted) continue;
+				const name = prefix + collection.name;
+				const stored = await strategy.load(name);
+				if (stored.length > 0)
+					await strategy.apply(
+						name,
+						stored.map((entry) => ({ type: 'delete', key: entry.key }) as const),
+					);
+			}
+		} catch (error) {
+			throw new MarsaError(
+				'PERSISTENCE_FAILED',
+				`Failed to erase the persisted state of session "${sessionId}": ${toError(error).message}`,
+				{ cause: error },
+			);
+		}
+	}
+
 	// ---- used by PersistedCollection ------------------------------------------
 
 	public schedule(): void {
-		if (!this.options.enabled || this.isClosed || this.flushScheduled) return;
+		if (!this.options.persistenceEnabled || this.isClosed || this.flushScheduled) return;
 		this.flushScheduled = true;
 		queueMicrotask(() => {
 			this.flushScheduled = false;
@@ -130,7 +203,7 @@ export class PersistenceAdapter {
 	// ---- internals --------------------------------------------------------------
 
 	private async hydrateNow(): Promise<void> {
-		if (!this.options.enabled || this.isClosed) return;
+		if (!this.options.persistenceEnabled || this.isClosed) return;
 		const pending = [...this.collections.values()].filter((c) => c.needsHydration);
 		if (pending.length === 0) return;
 		if (!this.opened) {
@@ -149,7 +222,7 @@ export class PersistenceAdapter {
 	}
 
 	private async drain(): Promise<void> {
-		if (!this.options.enabled || this.isClosed) return;
+		if (!this.options.persistenceEnabled || this.isClosed) return;
 		const failed: string[] = [];
 		let firstError: unknown;
 		for (const collection of this.collections.values()) {
@@ -173,5 +246,19 @@ export class PersistenceAdapter {
 				},
 			);
 		}
+	}
+
+	private async ensureOpen(): Promise<void> {
+		if (this.opened) return;
+		try {
+			await this.options.strategy.open?.();
+		} catch (error) {
+			throw new MarsaError(
+				'PERSISTENCE_FAILED',
+				`Strategy "${this.strategyName}" failed to open: ${toError(error).message}`,
+				{ cause: error },
+			);
+		}
+		this.opened = true;
 	}
 }

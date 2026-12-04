@@ -19,12 +19,19 @@ export type WriteOp =
  */
 export interface PersistenceStrategy {
 	readonly name: string;
+	/**
+	 * True if what is written here survives a hard page reload (IndexedDB, localStorage…). The
+	 * in-memory strategy is not durable. Required for `scope: "session-persisted"`.
+	 */
+	readonly durable?: boolean;
 	/** Called once, lazily, before the first load. */
 	open?(): void | Promise<void>;
 	/** Return every stored entry of the collection (any order). */
 	load(collection: string): readonly StoredEntry[] | Promise<readonly StoredEntry[]>;
 	/** Apply a batch of writes. Deleting a missing key is a no-op. Should be atomic if possible. */
 	apply(collection: string, ops: readonly WriteOp[]): void | Promise<void>;
+	/** Deletes every collection whose name starts with `prefix` (used to wipe a session's data). Optional: a slower fallback is used otherwise. */
+	purge?(prefix: string): void | Promise<void>;
 	/** Called once on shutdown, after the final flush. */
 	close?(): void | Promise<void>;
 }

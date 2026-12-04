@@ -4,6 +4,8 @@ import {
 	EventBus,
 	MemoryPersistenceStrategy,
 	type PersistenceStrategy,
+	StateCollectionName,
+	type StateCollectionOptions,
 } from '../../src/index.js';
 import { StateManager } from '../../src/state-manager/state-manager.js';
 
@@ -13,7 +15,8 @@ export function makeStateManager(
 		eventBus?: EventBus;
 		enablePersistence?: boolean;
 		strategy?: PersistenceStrategy;
-		overrides?: Record<string, CollectionLimits>;
+		collectionPersistenceOverrides?: Record<StateCollectionName | string, CollectionLimits>;
+		collectionStateOverrides?: Record<StateCollectionName | string, StateCollectionOptions>;
 	} = {},
 ): { state: StateManager; eventBus: EventBus } {
 	const logger = new DummyLoggerStrategy();
@@ -21,7 +24,8 @@ export function makeStateManager(
 	const state = new StateManager({
 		enablePersistence: options.enablePersistence ?? false,
 		persistenceStrategy: options.strategy ?? new MemoryPersistenceStrategy(),
-		overrides: options.overrides ?? {},
+		collectionPersistenceOverrides: options.collectionPersistenceOverrides ?? {},
+		collectionStateOverrides: options.collectionStateOverrides ?? {},
 		logger: logger,
 		eventBus,
 	});

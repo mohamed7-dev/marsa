@@ -6,7 +6,8 @@ export type MarsaErrorCode =
 	| 'INVALID_STATE'
 	| 'INVALID_ARGUMENT'
 	| 'DUPLICATE_COLLECTION_REGISTRATION'
-	| 'PERSISTENCE_FAILED';
+	| 'PERSISTENCE_FAILED'
+	| 'NO_ACTIVE_SESSION';
 
 export interface MarsaErrorOptions {
 	details?: Readonly<Record<string, unknown>>;

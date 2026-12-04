@@ -23,9 +23,16 @@ export function resolveMarsaConfig(config: MarsaConfig = {}): ResolvedMarsaConfi
 				config.identifierOptions?.idGeneratorStrategy ?? new DefaultIdGeneratorStrategy(),
 		},
 		persistenceOptions: {
+			enablePersistence:
+				config.persistenceOptions?.enablePersistence ??
+				config.stateOptions?.scope === 'session-persisted',
 			persistenceStrategy:
 				config.persistenceOptions?.persistenceStrategy ?? new MemoryPersistenceStrategy(),
 			collections: { ...config.persistenceOptions?.collections },
+		},
+		stateOptions: {
+			scope: 'transient',
+			collections: { ...config.stateOptions?.collections },
 		},
 	};
 }

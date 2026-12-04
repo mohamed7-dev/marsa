@@ -2,12 +2,24 @@ import type { PersistenceStrategy, StoredEntry, WriteOp } from '../../contract/p
 
 const clone = <T>(value: T): T => structuredClone(value);
 
+/**
+ * @description
+ * Default strategy. Keeps persisted collections in a plain in-memory store, isolated from live
+ * state by structured cloning. Survives restarts of a runtime only if the same instance is
+ * handed to the next `createDesktop()`; it does not survive a page reload.
+ */
 export class MemoryPersistenceStrategy implements PersistenceStrategy {
-	stores = new Map<string, Map<string, StoredEntry>>();
+	private stores = new Map<string, Map<string, StoredEntry>>();
 	public readonly name: 'memory' = 'memory';
 
 	public load(collection: string): StoredEntry[] {
 		return [...(this.stores.get(collection)?.values() ?? [])].map(clone);
+	}
+
+	public purge(prefix: string): void {
+		for (const name of [...this.stores.keys()]) {
+			if (name.startsWith(prefix)) this.stores.delete(name);
+		}
 	}
 
 	public apply(collection: string, ops: readonly WriteOp[]): void {

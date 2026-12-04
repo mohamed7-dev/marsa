@@ -28,11 +28,14 @@ export class MarsaCoordinator {
 		});
 		// Central state: every subsystem keeps its records in collections created here.
 		this.stateManager = new StateManager({
-			enablePersistence: true, // should be driven from 'scope', if session-scoped set to true,
+			enablePersistence: resolvedMarsaConfig.persistenceOptions.enablePersistence,
 			persistenceStrategy: resolvedMarsaConfig.persistenceOptions.persistenceStrategy,
-			overrides: resolvedMarsaConfig.persistenceOptions.collections,
+			collectionPersistenceOverrides: resolvedMarsaConfig.persistenceOptions.collections,
+			collectionStateOverrides: resolvedMarsaConfig.stateOptions.collections,
 			logger: this.resolvedMarsaConfig.systemOptions.loggerStrategy,
 			eventBus: this.eventBus,
+			scopeManagementEnabled: true,
+			persistSessionState: resolvedMarsaConfig.stateOptions.scope === 'session-persisted',
 		});
 	}
 
@@ -46,7 +49,18 @@ export class MarsaCoordinator {
 		await this.setStatus('starting');
 		try {
 			await this.stateManager.hydrate(); // restore persisted collections (no-op unless enabled)
+
+			// login manager should be opened here
 		} catch (error) {
+			await this.stateManager.close().catch((e) =>
+				this.resolvedMarsaConfig.systemOptions.loggerStrategy.error(
+					'Failed to close persistence after failed start',
+					LOG_CONTEXT,
+					{
+						error: toError(e).message,
+					},
+				),
+			);
 			await this.setStatus('failed');
 			throw error;
 		}
@@ -71,6 +85,18 @@ export class MarsaCoordinator {
 		}
 
 		await this.setStatus('stopping');
+		// login manager should be disposed here
+		// Final flush so nothing queued is lost; a persistence failure must not block shutdown.
+		await this.stateManager.close().catch((error) =>
+			this.resolvedMarsaConfig.systemOptions.loggerStrategy.error(
+				'Persistence flush failed during shutdown',
+				LOG_CONTEXT,
+				{
+					error: toError(error).message,
+				},
+			),
+		);
+		this.stateManager.freezeSessionState();
 		// Final flush so nothing queued is lost; a persistence failure must not block shutdown.
 		await this.stateManager.close().catch((error) =>
 			this.resolvedMarsaConfig.systemOptions.loggerStrategy.error(
